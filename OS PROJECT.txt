@@ -1,0 +1,164 @@
+ #include <stdio.h>
+#include <stdlib.h>
+
+#define MAX 10
+#define Q0_TQ 2
+#define Q1_TQ 4
+#define AGING_LIMIT 5
+#define MAX_GANTT 1000
+
+struct process {
+    int pid;
+    int arrival;
+    int burst;
+    int remaining;
+    int queue;       // 0=Q0,1=Q1,2=Q2
+    int completion;
+    int waiting;
+    int turnaround;
+    int last_exec;
+};
+
+// For Gantt chart
+struct gantt {
+    int pid;
+    int start;
+    int end;
+};
+
+struct gantt gantt_chart[MAX_GANTT];
+int gantt_index = 0;
+
+// Check if all processes completed
+int all_done(struct process p[], int n) {
+    for(int i=0;i<n;i++) if(p[i].remaining>0) return 0;
+    return 1;
+}
+
+// Apply aging to prevent starvation
+void apply_aging(struct process p[], int n, int time) {
+    for(int i=0;i<n;i++) {
+        if(p[i].remaining>0 && p[i].queue>0) {
+            if(time - p[i].last_exec >= AGING_LIMIT) {
+                printf(">> Aging: Process P%d promoted from Q%d → Q%d\n", p[i].pid, p[i].queue, p[i].queue-1);
+                p[i].queue--;
+                p[i].last_exec = time;
+            }
+        }
+    }
+}
+
+// Print header for timeline
+void print_timeline_header() {
+    printf("\n=== MLFQ Scheduling Timeline ===\n");
+    printf("Time\tEvent\n");
+    printf("---------------------------\n");
+}
+
+// Print Gantt chart
+void print_gantt() {
+    printf("\n=== Gantt Chart ===\n|");
+    for(int i=0;i<gantt_index;i++) {
+        int len = gantt_chart[i].end - gantt_chart[i].start;
+        for(int j=0;j<len;j++) printf("P%d|", gantt_chart[i].pid);
+    }
+    printf("\n");
+    // Print time markers
+    printf("%d", gantt_chart[0].start);
+    for(int i=0;i<gantt_index;i++) {
+        int len = gantt_chart[i].end - gantt_chart[i].start;
+        for(int j=0;j<len;j++) printf("   ");
+        printf("%d", gantt_chart[i].end);
+    }
+    printf("\n");
+}
+
+int main() {
+    int n;
+    printf("Enter number of processes: ");
+    scanf("%d",&n);
+    struct process p[MAX];
+
+    // Input
+    for(int i=0;i<n;i++){
+        printf("Process %d Arrival Time: ", i+1); scanf("%d",&p[i].arrival);
+        printf("Process %d Burst Time  : ", i+1); scanf("%d",&p[i].burst);
+        p[i].pid=i+1; p[i].remaining=p[i].burst; p[i].queue=0; p[i].last_exec=p[i].arrival;
+    }
+
+    int time=0;
+    print_timeline_header();
+
+    while(!all_done(p,n)){
+        int executed=0;
+
+        // Q0 - RR
+        for(int i=0;i<n;i++){
+            if(p[i].remaining>0 && p[i].queue==0 && p[i].arrival<=time){
+                int t = (p[i].remaining<Q0_TQ)? p[i].remaining:Q0_TQ;
+                printf("%d-%d\tRunning P%d in Q0 (TQ=%d)\n", time, time+t, p[i].pid, Q0_TQ);
+                gantt_chart[gantt_index].pid = p[i].pid;
+                gantt_chart[gantt_index].start = time;
+                gantt_chart[gantt_index].end = time+t;
+                gantt_index++;
+
+                p[i].remaining -= t; time += t;
+                if(p[i].remaining==0){ p[i].completion=time; printf(">> Process P%d completed at time %d\n", p[i].pid,time);}
+                else{ p[i].queue=1; printf(">> Process P%d demoted Q0→Q1, Remaining=%d\n", p[i].pid, p[i].remaining);}
+                p[i].last_exec=time; executed=1; break;
+            }
+        }
+        if(executed){ apply_aging(p,n,time); continue;}
+
+        // Q1 - RR
+        for(int i=0;i<n;i++){
+            if(p[i].remaining>0 && p[i].queue==1 && p[i].arrival<=time){
+                int t = (p[i].remaining<Q1_TQ)? p[i].remaining:Q1_TQ;
+                printf("%d-%d\tRunning P%d in Q1 (TQ=%d)\n", time, time+t, p[i].pid, Q1_TQ);
+                gantt_chart[gantt_index].pid = p[i].pid;
+                gantt_chart[gantt_index].start = time;
+                gantt_chart[gantt_index].end = time+t;
+                gantt_index++;
+
+                p[i].remaining -= t; time += t;
+                if(p[i].remaining==0){ p[i].completion=time; printf(">> Process P%d completed at time %d\n", p[i].pid,time);}
+                else{ p[i].queue=2; printf(">> Process P%d demoted Q1→Q2, Remaining=%d\n", p[i].pid, p[i].remaining);}
+                p[i].last_exec=time; executed=1; break;
+            }
+        }
+        if(executed){ apply_aging(p,n,time); continue;}
+
+        // Q2 - FCFS
+        for(int i=0;i<n;i++){
+            if(p[i].remaining>0 && p[i].queue==2 && p[i].arrival<=time){
+                int t=p[i].remaining;
+                printf("%d-%d\tRunning P%d in Q2 (FCFS)\n", time, time+t, p[i].pid);
+                gantt_chart[gantt_index].pid = p[i].pid;
+                gantt_chart[gantt_index].start = time;
+                gantt_chart[gantt_index].end = time+t;
+                gantt_index++;
+
+                p[i].remaining=0; time+=t; p[i].completion=time;
+                printf(">> Process P%d completed at time %d\n", p[i].pid,time);
+                p[i].last_exec=time; executed=1; break;
+            }
+        }
+
+        if(!executed) time++;
+        apply_aging(p,n,time);
+    }
+
+    // Calculate TAT and WT
+    printf("\n=== Final Process Table ===\n");
+    printf("PID\tAT\tBT\tCT\tTAT\tWT\n");
+    printf("-----------------------------------\n");
+    for(int i=0;i<n;i++){
+        p[i].turnaround = p[i].completion - p[i].arrival;
+        p[i].waiting = p[i].turnaround - p[i].burst;
+        printf("P%-3d\t%-3d\t%-3d\t%-3d\t%-3d\t%-3d\n", p[i].pid,p[i].arrival,p[i].burst,p[i].completion,p[i].turnaround,p[i].waiting);
+    }
+
+    print_gantt();
+
+    return 0;
+}
